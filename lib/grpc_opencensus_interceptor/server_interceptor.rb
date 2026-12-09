@@ -13,6 +13,7 @@ module GrpcOpencensusInterceptor
       @exporter      = exporter || OpenCensus::Trace.config.exporter
       @span_modifier = span_modifier
       @deserializer  = OpenCensus::Trace::Formatters::Binary.new
+      @traceparent_deserializer = OpenCensus::Trace::Formatters::TraceContext.new
     end
 
     ##
@@ -23,12 +24,7 @@ module GrpcOpencensusInterceptor
     # @param [Method] method
     #
     def request_response(request:, call:, method:)
-      context_bin = call.metadata[Util::OPENCENSUS_TRACE_BIN_KEY]
-      if context_bin
-        context = deserialize(context_bin)
-      else
-        context = nil
-      end
+      context = trace_context(call.metadata)
 
       OpenCensus::Trace.start_request_trace(
         trace_context:          context,
@@ -57,6 +53,23 @@ module GrpcOpencensusInterceptor
     # NOTE: For now, we don't support server_streamer, client_streamer and bidi_streamer
 
   private
+
+    # Recent gRPC versions do not pass grpc-trace-bin to applications, so
+    # traceparent (W3C Trace Context) is read first.
+    #
+    # @param [Hash] metadata
+    # @return [OpenCensus::Trace::TraceContextData, nil]
+    def trace_context(metadata)
+      traceparent = metadata[@traceparent_deserializer.header_name]
+      # Multiple traceparent values are invalid in W3C Trace Context.
+      if traceparent.is_a?(String)
+        context = @traceparent_deserializer.deserialize(traceparent)
+        return context if context
+      end
+
+      context_bin = metadata[Util::OPENCENSUS_TRACE_BIN_KEY]
+      context_bin ? deserialize(context_bin) : nil
+    end
 
     # @param [String] context_bin OpenCensus span context in binary format
     # @return [OpenCensus::Trace::TraceContextData, nil]

@@ -78,6 +78,53 @@ RSpec.describe GrpcOpencensusInterceptor do
       end
     end
 
+    context "when traceparent exists" do
+      let(:options) { {} }
+      let(:metadata) {
+        {
+          "user-agent" => "grpc-node/1.19.0 grpc-c/7.0.0 (linux; chttp2; gold)".encode(Encoding::ASCII_8BIT),
+          "traceparent" => "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        }
+      }
+
+      it "export a span with trace_id and parent_span_id from traceparent" do
+        interceptor.request_response(request: request, call: call, method: method) { }
+        expect(mocked_exporter.spans.size).to eq 1
+        span = mocked_exporter.spans[0]
+        expect(span.trace_id).to eq "4bf92f3577b34da6a3ce929d0e0e4736"
+        expect(span.parent_span_id).to eq "00f067aa0ba902b7"
+      end
+    end
+
+    context "when multiple traceparent values exist" do
+      let(:options) { {} }
+      let(:metadata) {
+        {
+          "user-agent" => "grpc-node/1.19.0 grpc-c/7.0.0 (linux; chttp2; gold)".encode(Encoding::ASCII_8BIT),
+          "traceparent" => [
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+          ],
+          "grpc-trace-bin" => OpenCensus::Trace::Formatters::Binary.new.serialize(span_context),
+        }
+      }
+      let(:span_context) {
+        OpenCensus::Trace::TraceContextData.new(
+          "621043dbca82f991bf11871f15106390",  # trace_id
+          "e8200af626a5fb10",                  # span_id
+          0,                                   # trace_options
+        )
+      }
+
+      it "ignores traceparent and uses grpc-trace-bin" do
+        interceptor.request_response(request: request, call: call, method: method) { }
+        expect(mocked_exporter.spans.size).to eq 1
+        span = mocked_exporter.spans[0]
+        expect(span.trace_id).to eq span_context.trace_id
+        expect(span.parent_span_id).to eq span_context.span_id
+      end
+    end
+
     context "when a span context doex not exist" do
       let(:options) { {} }
       let(:metadata) {
